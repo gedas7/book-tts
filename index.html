@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Озвучивание книг — проверка Edge TTS</title>
+<style>
+:root {color-scheme:light dark; font-family:system-ui,sans-serif;} body{max-width:760px;margin:32px auto;padding:0 18px;line-height:1.55} h1{font-size:1.65rem;line-height:1.2} .panel{border:1px solid #8887;border-radius:12px;padding:20px;margin:18px 0} label{display:block;font-weight:600;margin:12px 0 6px} select,textarea,button{font:inherit} textarea,select{box-sizing:border-box;width:100%;padding:10px;border:1px solid #888;border-radius:7px} textarea{resize:vertical;min-height:130px} button,a.download{padding:10px 16px;border-radius:7px;border:1px solid #777;cursor:pointer;margin:8px 8px 8px 0} button.primary{background:#215d86;color:#fff;border-color:#215d86} button:disabled{opacity:.5;cursor:default} audio{width:100%;margin:12px 0} pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #8887;padding:12px;border-radius:7px;font-size:.9rem} a.download{display:inline-block} [hidden]{display:none!important} small{color:inherit;opacity:.8}
+</style>
+</head>
+<body>
+<h1>Озвучивание книг</h1>
+<p>Проверка подключения к Microsoft Edge TTS · версия 0.1</p>
+<div class="panel">
+<label for="voice">Голос</label>
+<select id="voice"><option value="ru-RU-SvetlanaNeural">Светлана (русский)</option><option value="ru-RU-DmitryNeural">Дмитрий (русский)</option></select>
+<label for="txt">Тестовый текст (до 500 символов)</label>
+<textarea id="txt" maxlength="500">Поклоняюсь Будде Амитабхе. Пусть все живые существа обретут счастье и освобождение от страданий.</textarea>
+<button class="primary" id="go">Проверить и озвучить</button><button id="stop" disabled>Отменить</button>
+<p id="status" role="status" aria-live="polite">Готово к проверке.</p>
+<audio id="player" controls hidden></audio>
+<a class="download" id="download" download="test-svetlana.mp3" hidden>Скачать MP3</a>
+<pre id="log" aria-live="polite">Журнал проверки.</pre>
+</div>
+<p>Это тест одного запроса. Для озвучивания используйте актуальный Microsoft Edge. Текст отправляется в сервис Microsoft; GitHub хранит только код этой страницы. Сторонняя библиотека загружается с unpkg. Не вводите конфиденциальные данные.</p>
+<p><small>Библиотека: <a href="https://github.com/andresayac/edge-tts">@andresaya/edge-tts</a>, <a href="https://github.com/andresayac/edge-tts/blob/main/LICENSE">GPL-3.0</a>. Код тестовой страницы: GPL-3.0-only. Программа не гарантирует доступность облачной службы или полноту произнесённого текста.</small></p>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let objectUrl=null,controller=null,libPromise=null;
+const libUrl='https://unpkg.com/@andresaya/edge-tts@latest/dist/browser/edge-tts.esm.min.js';
+function log(s){$('log').textContent+='\n'+new Date().toLocaleTimeString()+' — '+s;}
+function loadLibrary(){if(!libPromise)libPromise=import(libUrl).catch(e=>{libPromise=null;throw e;});return libPromise;}
+function withTimeout(p,ms){let t;return Promise.race([p,new Promise((_,reject)=>{t=setTimeout(()=>reject(new Error('Не удалось загрузить библиотеку за отведённое время.')),ms);})]).finally(()=>clearTimeout(t));}
+function metadata(url){return new Promise((resolve,reject)=>{const a=new Audio();let timer;const cleanup=()=>{clearTimeout(timer);a.removeEventListener('loadedmetadata',ok);a.removeEventListener('error',bad);a.removeAttribute('src');a.load();};const ok=()=>{const d=a.duration;cleanup();Number.isFinite(d)&&d>0?resolve(d):reject(new Error('Не удалось определить длительность MP3.'));};const bad=()=>{cleanup();reject(new Error('Браузер не смог открыть полученный MP3.'));};a.addEventListener('loadedmetadata',ok);a.addEventListener('error',bad);timer=setTimeout(bad,12000);a.preload='metadata';a.src=url;});}
+$('stop').onclick=()=>controller?.abort();
+$('go').onclick=async()=>{
+ const text=$('txt').value.trim(),voice=$('voice').value;
+ if(!text||text.length>500){$('status').textContent='Введите от 1 до 500 символов.';return;}
+ if(controller)return;
+ $('go').disabled=true;$('stop').disabled=false;$('download').hidden=true;$('player').hidden=true;$('player').pause();$('player').removeAttribute('src');$('player').load();
+ if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}
+ $('log').textContent='Проверка: '+voice;controller=new AbortController();const signal=controller.signal;
+ let tempUrl=null,timer=null;
+ try{
+  $('status').textContent='Загрузка библиотеки…';
+  const {EdgeTTS}=await withTimeout(loadLibrary(),25000);
+  if(signal.aborted)throw new DOMException('Отменено','AbortError');
+  if(typeof EdgeTTS!=='function')throw new Error('В библиотеке отсутствует EdgeTTS.');
+  const tts=new EdgeTTS();
+  $('status').textContent='Запрос к Microsoft…';log('Отправка '+text.length+' символов.');
+  timer=setTimeout(()=>controller?.abort(),90000);
+  const result=await tts.generate(text,voice,{rate:0,volume:0,pitch:0,outputFormat:'audio-24khz-48kbitrate-mono-mp3',timeout:30000,signal});
+  clearTimeout(timer);timer=null;
+  if(signal.aborted)throw new DOMException('Отменено','AbortError');
+  if(!result.audio||result.audio.byteLength<1024||result.format!=='mp3')throw new Error('Получены пустые, слишком короткие или неподходящие аудиоданные.');
+  const blob=new Blob([result.audio],{type:'audio/mpeg'});tempUrl=URL.createObjectURL(blob);
+  const seconds=await metadata(tempUrl);
+  if(signal.aborted)throw new DOMException('Отменено','AbortError');
+  objectUrl=tempUrl;tempUrl=null;
+  $('player').src=objectUrl;$('player').hidden=false;
+  $('download').href=objectUrl;$('download').download=voice.includes('Dmitry')?'test-dmitry.mp3':'test-svetlana.mp3';$('download').hidden=false;
+  $('status').textContent='MP3 получен. Прослушайте текст полностью.';log('Размер: '+blob.size+' байт. Длительность: '+seconds.toFixed(1)+' сек.');
+ }catch(e){$('status').textContent=signal.aborted?'Запрос остановлен (отмена или тайм-аут).':'Ошибка. См. журнал.';log((e?.code?e.code+': ':'')+(e?.message||String(e)));if(e?.status!=null)log('Статус: '+e.status);}
+ finally{if(timer!==null)clearTimeout(timer);if(tempUrl)URL.revokeObjectURL(tempUrl);controller=null;$('go').disabled=false;$('stop').disabled=true;}
+};
+</script>
+</body>
+</html>
